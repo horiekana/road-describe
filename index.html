@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>道路状況説明プロトタイプ</title>
+<style>
+:root{color-scheme:dark;--bg:#121417;--panel:#1d2126;--line:#2c3239;--ink:#eef1f4;--sub:#9aa4ae;--acc:#ffd23f;--err:#ff7b7b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
+header{padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+h1{font-size:17px;margin:0}
+#status{font-size:13px;color:var(--sub)}
+main{padding:0 16px;max-width:760px;margin:0 auto}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+h2{font-size:14px;color:var(--sub);font-weight:600;margin:0 0 8px}
+.cam{position:relative;background:#000;border-radius:12px;overflow:hidden;margin-bottom:14px;min-height:200px;display:grid;place-items:center}
+video{width:100%;max-height:52vh;display:block;background:#000}
+.badge{position:absolute;left:8px;top:8px;background:#000b;padding:2px 8px;border-radius:6px;font-size:12px}
+#camBtn{position:absolute;inset:0;margin:auto;width:220px;height:56px;border:2px solid var(--acc);background:#000c;color:var(--acc);font-size:17px;border-radius:12px}
+#text{font-size:20px;line-height:1.75;white-space:pre-wrap;min-height:3.5em}
+#text.err{color:var(--err);font-size:15px}
+.meta{font-size:13px;color:var(--sub);display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:10px}
+#shot{width:100%;border-radius:8px;margin-top:12px;display:none}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:14px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(#12141700,var(--bg) 35%)}
+.bar div{max-width:760px;margin:0 auto;display:flex;gap:10px}
+#go{flex:1;height:68px;border:0;border-radius:16px;background:var(--acc);color:#111;font-size:20px;font-weight:700}
+#go:disabled{opacity:.45}
+#fileBtn{width:96px;height:68px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--ink);font-size:13px;line-height:1.3}
+summary{cursor:pointer;font-weight:600;padding:4px 0}
+fieldset{border:1px solid var(--line);border-radius:10px;margin:14px 0 0;padding:4px 12px 12px}
+legend{font-size:13px;color:var(--acc);padding:0 6px}
+label{display:block;font-size:13px;color:var(--sub);margin:12px 0 4px}
+input,select,textarea{width:100%;font:16px/1.45 inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+textarea{min-height:260px;font-size:14px}
+.row{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:14px}
+.row input{width:auto}
+.btn{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;padding:8px 12px;font-size:14px}
+.note{font-size:12px;color:var(--sub);margin:6px 0 0}
+.hist{display:grid;gap:12px}
+.item{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;border-top:1px solid var(--line);padding-top:12px}
+.item img{width:96px;border-radius:6px}
+.item p{margin:0;font-size:15px}
+.item small{color:var(--sub);font-size:12px;display:block;margin-top:4px}
+.item a{color:var(--acc);font-size:12px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>道路状況説明プロトタイプ</h1>
+  <span id="status">カメラ未起動</span>
+</header>
+
+<main>
+  <div class="cam">
+    <video id="video" playsinline muted autoplay></video>
+    <span class="badge" id="camRes" hidden></span>
+    <button id="camBtn" type="button">カメラを起動</button>
+  </div>
+
+  <section class="panel" aria-live="polite">
+    <h2>出力</h2>
+    <div id="text">「撮影して説明」を押すと、ここに説明が表示されます。</div>
+    <div class="meta" id="meta"></div>
+    <img id="shot" alt="送信した画像">
+  </section>
+
+  <section class="panel">
+    <details id="settings">
+      <summary>設定</summary>
+
+      <label for="provider">使うAPI</label>
+      <select id="provider">
+        <option value="claude">Claude（Anthropic）</option>
+        <option value="gemini">Gemini（Google）</option>
+      </select>
+      <p class="note">APIキーはこの端末のブラウザにだけ保存されます。</p>
+
+      <fieldset id="fsGemini">
+        <legend>Gemini</legend>
+        <label for="gkey">Gemini APIキー</label>
+        <input id="gkey" type="password" autocomplete="off" placeholder="AIza...">
+        <label for="gmodel">モデル</label>
+        <input id="gmodel" list="gmodels">
+        <datalist id="gmodels">
+          <option value="gemini-3.8-flash">
+          <option value="gemini-3.6-flash">
+          <option value="gemini-3.5-flash-lite">
+        </datalist>
+        <label for="gthink">考える量（多いほど遅くなります）</label>
+        <select id="gthink">
+          <option value="LOW">少なめ（LOW）</option>
+          <option value="MINIMAL">最小（MINIMAL・対応モデルのみ）</option>
+          <option value="MEDIUM">中（MEDIUM）</option>
+          <option value="">モデルの初期値</option>
+        </select>
+        <label for="gmaxTok">最大出力トークン（考える分も含む）</label>
+        <input id="gmaxTok" type="number" min="256" max="8192" step="256">
+        <p class="note">無料枠で送った画像と文章は、Googleの製品改善に使われます。人の顔や車のナンバーが写った画像は送らないでください。</p>
+      </fieldset>
+
+      <fieldset id="fsClaude">
+        <legend>Claude</legend>
+        <label for="key">Anthropic APIキー</label>
+        <input id="key" type="password" autocomplete="off" placeholder="sk-ant-...">
+        <label for="model">モデル</label>
+        <input id="model" list="models">
+        <datalist id="models">
+          <option value="claude-sonnet-5-5">
+          <option value="claude-haiku-5-5">
+          <option value="claude-opus-5-5">
+        </datalist>
+        <label for="maxTok">最大出力トークン</label>
+        <input id="maxTok" type="number" min="50" max="2000" step="50">
+      </fieldset>
+
+      <label for="camQ">カメラの解像度（要求値。実際の値は端末が決めます）</label>
+      <select id="camQ">
+        <option value="4k">できるだけ高く（4K を要求）</option>
+        <option value="1080">1920×1080</option>
+      </select>
+
+      <label for="sendMode">送信する画像</label>
+      <select id="sendMode">
+        <option value="raw">撮影したサイズのまま送る</option>
+        <option value="fit">長辺 2576px を超える場合だけ 2576px に合わせる</option>
+      </select>
+      <p class="note">Claudeでは、長辺 2576px を超える画像はAPI側で自動的に縮小されてからモデルに渡されます（Claude 4.7 以降のモデル）。そのため「合わせる」を選んでもClaudeが見る画像は同じで、通信量だけが減ります。</p>
+
+      <div class="row"><input id="tts" type="checkbox"><label for="tts" style="margin:0">説明を音声で読み上げる</label></div>
+      <div class="row"><input id="keyTrig" type="checkbox"><label for="keyTrig" style="margin:0">Space / Enter キーでも撮影する（Bluetoothシャッターの確認用）</label></div>
+
+      <label for="prompt">システムプロンプト（GeminiとClaudeで共通）</label>
+      <textarea id="prompt"></textarea>
+      <label for="userText">画像と一緒に送る指示文</label>
+      <input id="userText">
+      <div class="row"><button class="btn" id="resetPrompt" type="button">プロンプトを初期値に戻す</button></div>
+    </details>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="margin:0 0 4px;justify-content:space-between">
+      <h2 style="margin:0">履歴（このページを開いている間だけ）</h2>
+      <button class="btn" id="dlLog" type="button">ログをJSONで保存</button>
+    </div>
+    <div class="hist" id="hist"><p class="note">まだありません。</p></div>
+  </section>
+</main>
+
+<div class="bar"><div>
+  <button id="go" type="button" disabled>撮影して説明</button>
+  <button id="fileBtn" type="button">画像ファイルで試す</button>
+  <input id="file" type="file" accept="image/*" hidden>
+</div></div>
+
+<script>
+{
+const DEFAULT_PROMPT = `あなたは視覚障害者の歩行を支援するアシスタントです。
+画像は、歩行者がスマートフォンを進行方向に向けて撮影したものです。
+進行方向の道路状況を、次の項目について画像から判断できる範囲で説明してください。
+
+1. 歩車道の区別（歩道がある／白線で区切られている／区別がない など）
+2. 道幅（「車が何台通れるか」のように身近な単位で）
+3. 前方の構造の変化（T字路・交差点・曲がり角・行き止まり・坂 など）
+
+ルール：
+- 読み上げて耳で聞くことを前提に、全体で2〜3文の短い日本語にする
+- 確信がない内容は「〜のようです」と言う
+- 「安全です」「渡れます」などの安全の判断はしない
+- 画像が不鮮明で判断できない場合は「画像が見えにくいので、もう一度撮影してください」とだけ言う
+- 「画像には」「この写真は」などの前置きはしない
+- 箇条書きや記号は使わない
+
+出力例：
+この道は歩車道の区別のない道路です。道幅は車が2台程度通れる広さです。この先にT字路があるようです。`;
+const DEFAULT_USER = '進行方向の道路状況を説明してください。';
+const CLAUDE_API = 'https://api.anthropic.com/v1/messages';
+const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const CLAUDE_MAX_B64 = 10 * 1024 * 1024;
+const FIT_EDGE = 2576;
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('rd_' + k); return v === null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('rd_' + k, v); } catch (e) {} }
+};
+
+const video = $('video'), go = $('go'), textEl = $('text'), metaEl = $('meta'), shot = $('shot');
+const fields = {
+  provider: ['value', 'claude'],
+  gkey: ['value', ''], gmodel: ['value', 'gemini-3.8-flash'], gthink: ['value', 'LOW'], gmaxTok: ['value', '2048'],
+  key: ['value', ''], model: ['value', 'claude-sonnet-5-5'], maxTok: ['value', '300'],
+  camQ: ['value', '4k'], sendMode: ['value', 'raw'], tts: ['checked', 'true'], keyTrig: ['checked', 'false'],
+  prompt: ['value', DEFAULT_PROMPT], userText: ['value', DEFAULT_USER]
+};
+for (const [id, [prop, d]] of Object.entries(fields)) {
+  const el = $(id), v = store.get(id, d);
+  el[prop] = prop === 'checked' ? v === 'true' : v;
+  el.addEventListener('change', () => store.set(id, String(el[prop])));
+}
+function showProvider() {
+  const g = $('provider').value === 'gemini';
+  $('fsGemini').hidden = !g; $('fsClaude').hidden = g;
+}
+$('provider').addEventListener('change', showProvider);
+showProvider();
+$('resetPrompt').addEventListener('click', () => {
+  $('prompt').value = DEFAULT_PROMPT; $('userText').value = DEFAULT_USER;
+  store.set('prompt', DEFAULT_PROMPT); store.set('userText', DEFAULT_USER);
+});
+
+let stream = null, busy = false, speechReady = false, wakeLock = null;
+const history = [];
+const setStatus = s => { $('status').textContent = s; };
+
+if (!window.isSecureContext) setStatus('HTTPSで開かないとカメラが使えません');
+
+async function startCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  const hi = $('camQ').value === '4k';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: hi ? 3840 : 1920 }, height: { ideal: hi ? 2160 : 1080 } }
+    });
+    video.srcObject = stream;
+    await video.play();
+    $('camBtn').hidden = true;
+    go.disabled = false;
+    setStatus('カメラ起動中');
+    const upd = () => { const b = $('camRes'); b.hidden = false; b.textContent = video.videoWidth + '×' + video.videoHeight; };
+    video.addEventListener('resize', upd); upd();
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  } catch (e) {
+    setStatus('カメラを起動できません');
+    showError('カメラを起動できませんでした：' + e.name + ' ' + e.message + '\nHTTPSで開いているか、ブラウザのカメラ許可を確認してください。');
+  }
+}
+$('camBtn').addEventListener('click', startCamera);
+$('camQ').addEventListener('change', () => { if (stream) startCamera(); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && stream && !wakeLock) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+  if (document.visibilityState !== 'visible') wakeLock = null;
+});
+
+function unlockSpeech() {
+  if (speechReady || !('speechSynthesis' in window)) return;
+  try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); speechReady = true; } catch (e) {}
+}
+function speak(t) {
+  if (!$('tts').checked || !('speechSynthesis' in window)) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'ja-JP'; speechSynthesis.speak(u); } catch (e) {}
+}
+
+function toBlob(canvas, q) { return new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error('画像の変換に失敗しました')), 'image/jpeg', q)); }
+function blobToB64(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+}
+function scaledSize(w, h) {
+  if ($('sendMode').value !== 'fit') return [w, h];
+  const s = Math.min(1, FIT_EDGE / Math.max(w, h));
+  return [Math.round(w * s), Math.round(h * s)];
+}
+async function encodeFromSource(src, w, h) {
+  const [cw, ch] = scaledSize(w, h);
+  const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  c.getContext('2d').drawImage(src, 0, 0, cw, ch);
+  const blob = await toBlob(c, 0.92);
+  return { blob, type: 'image/jpeg', w: cw, h: ch, srcW: w, srcH: h };
+}
+async function captureFrame() {
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!w || !h) throw new Error('カメラ映像がまだ取得できていません');
+  return encodeFromSource(video, w, h);
+}
+async function encodeFile(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const ok = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
+    const [cw] = scaledSize(w, h);
+    if (ok && cw === w) return { blob: file, type: file.type, w, h, srcW: w, srcH: h };
+    return encodeFromSource(img, w, h);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// Reads a text/event-stream response and passes each JSON "data:" payload to handle().
+async function readSSE(res, handle) {
+  const parse = raw => {
+    for (const line of raw.split('\n')) {
+      if (!line.startsWith('data:')) continue;
+      const s = line.slice(5).trim();
+      if (!s || s === '[DONE]') continue;
+      handle(JSON.parse(s));
+    }
+  };
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true }).replace(/\r/g, '');
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); parse(chunk); }
+  }
+  if (buf.trim()) parse(buf);
+}
+
+async function errorText(res) {
+  let msg = await res.text();
+  try { msg = JSON.parse(msg).error.message; } catch (e) {
+    try { msg = JSON.parse(msg)[0].error.message; } catch (e2) {}
+  }
+  return msg;
+}
+
+async function callClaude(b64, type, onText) {
+  const key = $('key').value.trim();
+  if (!key) throw new Error('設定でAnthropic APIキーを入力してください');
+  if (b64.length > CLAUDE_MAX_B64) throw new Error('画像がClaudeの上限（10MB）を超えました。設定で「2576pxに合わせる」を選んでください。');
+  const body = {
+    model: $('model').value.trim(),
+    max_tokens: Number($('maxTok').value) || 300,
+    system: $('prompt').value,
+    stream: true,
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: type, data: b64 } },
+      { type: 'text', text: $('userText').value || DEFAULT_USER }
+    ] }]
+  };
+  const res = await fetch(CLAUDE_API, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
+    },
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) {
+    const hint = res.status === 401 ? '（APIキーを確認してください）' : res.status === 404 ? '（モデル名を確認してください）' : res.status === 413 ? '（画像が大きすぎます。「2576pxに合わせる」を試してください）' : res.status === 429 ? '（送信が多すぎるか、利用上限です）' : '';
+    throw new Error('Claude APIエラー ' + res.status + hint + '\n' + await errorText(res));
+  }
+  const info = { provider: 'Claude', model: body.model, inTok: null, outTok: null, thinkTok: null, stop: null };
+  await readSSE(res, ev => {
+    if (ev.type === 'message_start') { info.inTok = ev.message.usage && ev.message.usage.input_tokens; info.model = ev.message.model || info.model; }
+    else if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') onText(ev.delta.text);
+    else if (ev.type === 'message_delta') { if (ev.usage) info.outTok = ev.usage.output_tokens; if (ev.delta) info.stop = ev.delta.stop_reason; }
+    else if (ev.type === 'error') throw new Error('Claude APIエラー（受信中）\n' + (ev.error && ev.error.message));
+  });
+  return info;
+}
+
+async function callGemini(b64, type, onText) {
+  const key = $('gkey').value.trim();
+  if (!key) throw new Error('設定でGemini APIキーを入力してください');
+  const model = $('gmodel').value.trim();
+  const gen = { maxOutputTokens: Number($('gmaxTok').value) || 2048 };
+  if ($('gthink').value) gen.thinkingConfig = { thinkingLevel: $('gthink').value };
+  const body = {
+    systemInstruction: { parts: [{ text: $('prompt').value }] },
+    contents: [{ role: 'user', parts: [
+      { inlineData: { mimeType: type, data: b64 } },
+      { text: $('userText').value || DEFAULT_USER }
+    ] }],
+    generationConfig: gen
+  };
+  const res = await fetch(GEMINI_API + encodeURIComponent(model) + ':streamGenerateContent?alt=sse', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) {
+    const msg = await errorText(res);
+    const hint = /API key|API_KEY/i.test(msg) ? '（APIキーを確認してください）'
+      : res.status === 404 ? '（モデル名を確認してください）'
+      : res.status === 429 ? '（無料枠の回数制限に達したか、このモデルが無料枠で使えません。少し待つか、別のモデルを試してください）'
+      : /thinking/i.test(msg) ? '（このモデルはこの「考える量」に対応していません。設定で変えてください）'
+      : res.status === 413 ? '（画像が大きすぎます。「2576pxに合わせる」を試してください）' : '';
+    throw new Error('Gemini APIエラー ' + res.status + hint + '\n' + msg);
+  }
+  const info = { provider: 'Gemini', model, inTok: null, outTok: null, thinkTok: null, stop: null };
+  await readSSE(res, ev => {
+    if (ev.error) throw new Error('Gemini APIエラー（受信中）\n' + ev.error.message);
+    if (ev.promptFeedback && ev.promptFeedback.blockReason) throw new Error('Geminiが応答を止めました：' + ev.promptFeedback.blockReason);
+    if (ev.modelVersion) info.model = ev.modelVersion;
+    const c = ev.candidates && ev.candidates[0];
+    if (c) {
+      for (const p of (c.content && c.content.parts) || []) if (p.text && !p.thought) onText(p.text);
+      if (c.finishReason) info.stop = c.finishReason;
+    }
+    const u = ev.usageMetadata;
+    if (u) { info.inTok = u.promptTokenCount ?? info.inTok; info.outTok = u.candidatesTokenCount ?? info.outTok; info.thinkTok = u.thoughtsTokenCount ?? info.thinkTok; }
+  });
+  return info;
+}
+
+function showError(m) { textEl.className = 'err'; textEl.textContent = m; }
+const sec = ms => (ms / 1000).toFixed(2) + ' 秒';
+const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+
+async function run(getImage, source) {
+  if (busy) return;
+  busy = true; go.disabled = true; unlockSpeech();
+  if ('speechSynthesis' in window) try { speechSynthesis.cancel(); } catch (e) {}
+  const t0 = performance.now(), when = new Date();
+  textEl.className = ''; textEl.textContent = '撮影中…'; metaEl.textContent = '';
+  setStatus('送信中');
+  let img, b64, tSent, tFirst = null, text = '';
+  try {
+    img = await getImage();
+    b64 = await blobToB64(img.blob);
+    shot.src = URL.createObjectURL(img.blob); shot.style.display = 'block';
+    tSent = performance.now();
+    textEl.textContent = '説明を待っています…';
+    const call = $('provider').value === 'gemini' ? callGemini : callClaude;
+    const info = await call(b64, img.type, d => {
+      if (tFirst === null) { tFirst = performance.now(); textEl.textContent = ''; }
+      text += d; textEl.textContent = text;
+    });
+    const tEnd = performance.now();
+    if (!text) {
+      const cut = info.stop === 'MAX_TOKENS' || info.stop === 'max_tokens';
+      textEl.textContent = cut ? '（考える途中で出力の上限に達しました。最大出力トークンを増やすか、「考える量」を減らしてください）' : '（空の応答でした）';
+    }
+    speak(text);
+    const rec = {
+      time: when.toLocaleString('ja-JP'), source, provider: info.provider, model: info.model,
+      sent: img.w + '×' + img.h, captured: img.srcW + '×' + img.srcH, bytes: img.blob.size,
+      prepMs: Math.round(tSent - t0), firstMs: tFirst ? Math.round(tFirst - t0) : null, totalMs: Math.round(tEnd - t0),
+      inTok: info.inTok, outTok: info.outTok, thinkTok: info.thinkTok, stop: info.stop, text,
+      thinking: info.provider === 'Gemini' ? ($('gthink').value || 'default') : null,
+      prompt: $('prompt').value, userText: $('userText').value, url: shot.src, blob: img.blob
+    };
+    history.unshift(rec);
+    renderMeta(rec); renderHist();
+    setStatus('完了');
+  } catch (e) {
+    const net = e instanceof TypeError ? '\n（ネットワークに接続できないか、ブラウザが通信を止めました）' : '';
+    showError(e.message + net);
+    setStatus('エラー');
+  } finally {
+    busy = false; go.disabled = !stream;
+  }
+}
+
+function renderMeta(r) {
+  const parts = [
+    r.provider + ' ' + r.model + (r.thinking ? '（考える量 ' + r.thinking + '）' : ''),
+    '送信 ' + r.sent + (r.sent !== r.captured ? '（元 ' + r.captured + '）' : '') + ' / ' + kb(r.bytes),
+    '準備 ' + sec(r.prepMs), '最初の文字まで ' + (r.firstMs === null ? '-' : sec(r.firstMs)), '完了まで ' + sec(r.totalMs),
+    '入力 ' + (r.inTok ?? '-') + ' / 出力 ' + (r.outTok ?? '-') + (r.thinkTok ? ' / 思考 ' + r.thinkTok : '') + ' トークン'
+  ];
+  if (r.stop && !['end_turn', 'STOP'].includes(r.stop)) parts.push('停止理由 ' + r.stop);
+  metaEl.innerHTML = '';
+  for (const p of parts) { const s = document.createElement('span'); s.textContent = p; metaEl.appendChild(s); }
+}
+
+function renderHist() {
+  const h = $('hist'); h.innerHTML = '';
+  history.forEach((r, i) => {
+    const d = document.createElement('div'); d.className = 'item';
+    const im = document.createElement('img'); im.src = r.url; im.alt = '';
+    const b = document.createElement('div');
+    const p = document.createElement('p'); p.textContent = r.text;
+    const s = document.createElement('small');
+    s.textContent = r.time + ' ・ ' + r.provider + ' ' + r.model + ' ・ ' + r.sent + ' ・ 完了 ' + sec(r.totalMs);
+    const a = document.createElement('a'); a.href = r.url; a.textContent = '画像を保存';
+    a.download = 'shot_' + fileStamp(r.time, history.length - i) + (r.blob.type === 'image/png' ? '.png' : '.jpg');
+    b.append(p, s, a); d.append(im, b); h.appendChild(d);
+  });
+}
+function fileStamp(t, n) { return t.replace(/[^0-9]/g, '') + '_' + n; }
+
+$('dlLog').addEventListener('click', () => {
+  if (!history.length) return;
+  const rows = history.map(({ url, blob, ...r }) => r).reverse();
+  const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'road_log_' + fileStamp(new Date().toLocaleString('ja-JP'), rows.length) + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+});
+
+go.addEventListener('click', () => run(captureFrame, 'camera'));
+$('fileBtn').addEventListener('click', () => { unlockSpeech(); $('file').click(); });
+$('file').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (f) run(() => encodeFile(f), 'file:' + f.name);
+});
+document.addEventListener('keydown', e => {
+  if (!$('keyTrig').checked || !stream) return;
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (['input', 'textarea', 'select', 'button', 'summary'].includes(tag)) return;
+  if (e.key === ' ' || e.key === 'Enter' || e.key === 'AudioVolumeUp') { e.preventDefault(); run(captureFrame, 'camera(key)'); }
+});
+}
+</script>
+</body>
+</html>
