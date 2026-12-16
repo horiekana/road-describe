@@ -111,8 +111,15 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
           <option value="claude-haiku-5-5">
           <option value="claude-opus-5-5">
         </datalist>
-        <label for="maxTok">最大出力トークン</label>
-        <input id="maxTok" type="number" min="50" max="2000" step="50">
+        <label for="cthink">考える量（多いほど遅くなります）</label>
+        <select id="cthink">
+          <option value="low">少なめ（low）</option>
+          <option value="off">考えない（Sonnet 5.5・Haiku 5.5のみ。Opusでは「少なめ」になります）</option>
+          <option value="medium">中（medium）</option>
+          <option value="">モデルの初期値</option>
+        </select>
+        <label for="maxTok2">最大出力トークン（考える分も含む）</label>
+        <input id="maxTok2" type="number" min="256" max="16000" step="256">
       </fieldset>
 
       <label for="camQ">カメラの解像度（要求値。実際の値は端末が決めます）</label>
@@ -190,7 +197,7 @@ const video = $('video'), go = $('go'), textEl = $('text'), metaEl = $('meta'), 
 const fields = {
   provider: ['value', 'claude'],
   gkey: ['value', ''], gmodel: ['value', 'gemini-3.8-flash'], gthink: ['value', 'LOW'], gmaxTok: ['value', '2048'],
-  key: ['value', ''], model: ['value', 'claude-sonnet-5-5'], maxTok: ['value', '300'],
+  key: ['value', ''], model: ['value', 'claude-sonnet-5-5'], cthink: ['value', 'low'], maxTok2: ['value', '2048'],
   camQ: ['value', '4k'], sendMode: ['value', 'raw'], tts: ['checked', 'true'], keyTrig: ['checked', 'false'],
   prompt: ['value', DEFAULT_PROMPT], userText: ['value', DEFAULT_USER]
 };
@@ -322,7 +329,7 @@ async function callClaude(b64, type, onText) {
   if (b64.length > CLAUDE_MAX_B64) throw new Error('画像がClaudeの上限（10MB）を超えました。設定で「2576pxに合わせる」を選んでください。');
   const body = {
     model: $('model').value.trim(),
-    max_tokens: Number($('maxTok').value) || 300,
+    max_tokens: Number($('maxTok2').value) || 2048,
     system: $('prompt').value,
     stream: true,
     messages: [{ role: 'user', content: [
@@ -330,6 +337,12 @@ async function callClaude(b64, type, onText) {
       { type: 'text', text: $('userText').value || DEFAULT_USER }
     ] }]
   };
+  const ct = $('cthink').value;
+  if (ct === 'off') {
+    if (/haiku-5-5/.test(body.model)) body.thinking = { type: 'disabled' };
+    else if (/sonnet-5-5/.test(body.model)) body.thinking = { type: 'between_tools' };
+    else body.output_config = { effort: 'low' };
+  } else if (ct) body.output_config = { effort: ct };
   const res = await fetch(CLAUDE_API, {
     method: 'POST',
     headers: {
@@ -341,8 +354,9 @@ async function callClaude(b64, type, onText) {
     body: JSON.stringify(body)
   });
   if (!res.ok) {
-    const hint = res.status === 401 ? '（APIキーを確認してください）' : res.status === 404 ? '（モデル名を確認してください）' : res.status === 413 ? '（画像が大きすぎます。「2576pxに合わせる」を試してください）' : res.status === 429 ? '（送信が多すぎるか、利用上限です）' : '';
-    throw new Error('Claude APIエラー ' + res.status + hint + '\n' + await errorText(res));
+    const errMsgPeek = await errorText(res);
+    const hint = res.status === 401 ? '（APIキーを確認してください）' : res.status === 400 && /thinking|effort/i.test(errMsgPeek) ? '（このモデルはこの「考える量」に対応していません。設定で変えてください）' : res.status === 404 ? '（モデル名を確認してください）' : res.status === 413 ? '（画像が大きすぎます。「2576pxに合わせる」を試してください）' : res.status === 429 ? '（送信が多すぎるか、利用上限です）' : '';
+    throw new Error('Claude APIエラー ' + res.status + hint + '\n' + errMsgPeek);
   }
   const info = { provider: 'Claude', model: body.model, inTok: null, outTok: null, thinkTok: null, stop: null };
   await readSSE(res, ev => {
@@ -432,7 +446,7 @@ async function run(getImage, source) {
       sent: img.w + '×' + img.h, captured: img.srcW + '×' + img.srcH, bytes: img.blob.size,
       prepMs: Math.round(tSent - t0), firstMs: tFirst ? Math.round(tFirst - t0) : null, totalMs: Math.round(tEnd - t0),
       inTok: info.inTok, outTok: info.outTok, thinkTok: info.thinkTok, stop: info.stop, text,
-      thinking: info.provider === 'Gemini' ? ($('gthink').value || 'default') : null,
+      thinking: info.provider === 'Gemini' ? ($('gthink').value || 'default') : ($('cthink').value || 'default'),
       prompt: $('prompt').value, userText: $('userText').value, url: shot.src, blob: img.blob
     };
     history.unshift(rec);
