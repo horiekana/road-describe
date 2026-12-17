@@ -491,7 +491,20 @@ function renderHist() {
     s.textContent = r.time + ' ・ ' + r.provider + ' ' + r.model + ' ・ ' + r.sent + ' ・ 完了 ' + sec(r.totalMs);
     const a = document.createElement('a'); a.href = r.url; a.textContent = '画像を保存';
     a.download = 'shot_' + fileStamp(r.time, history.length - i) + (r.blob.type === 'image/png' ? '.png' : '.jpg');
+    a.addEventListener('click', e => saveImage(e, r.blob, a.download));
     b.append(p, s, a); d.append(im, b); h.appendChild(d);
+  });
+}
+// iPhone/Android: open the share sheet so the image can go to the Photos app ("画像を保存").
+// Where sharing files is not supported (e.g. a Mac browser), fall back to a normal download.
+function saveImage(e, blob, name) {
+  let file;
+  try { file = new File([blob], name, { type: blob.type || 'image/jpeg' }); } catch (err) { return; }
+  if (!navigator.canShare || !navigator.canShare({ files: [file] })) return;
+  e.preventDefault();
+  navigator.share({ files: [file] }).catch(err => {
+    if (err && err.name === 'AbortError') return;
+    setStatus('共有できませんでした：' + (err && err.message));
   });
 }
 function fileStamp(t, n) { return t.replace(/[^0-9]/g, '') + '_' + n; }
