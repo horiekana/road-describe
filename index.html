@@ -128,10 +128,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
         <option value="1080">1920×1080</option>
       </select>
 
-      <label for="sendMode">送信する画像</label>
-      <select id="sendMode">
+      <label for="sendMode2">送信する画像</label>
+      <select id="sendMode2">
+        <option value="fit">長辺 2576px を超える場合だけ 2576px に合わせる（おすすめ）</option>
         <option value="raw">撮影したサイズのまま送る</option>
-        <option value="fit">長辺 2576px を超える場合だけ 2576px に合わせる</option>
       </select>
       <p class="note">Claudeでは、長辺 2576px を超える画像はAPI側で自動的に縮小されてからモデルに渡されます（Claude 4.7 以降のモデル）。そのため「合わせる」を選んでもClaudeが見る画像は同じで、通信量だけが減ります。</p>
 
@@ -205,7 +205,7 @@ const fields = {
   provider: ['value', 'claude'],
   gkey: ['value', ''], gmodel: ['value', 'gemini-3.8-flash'], gthink: ['value', 'LOW'], gmaxTok: ['value', '2048'],
   key: ['value', ''], model: ['value', 'claude-sonnet-5-5'], cthink: ['value', 'low'], maxTok2: ['value', '2048'],
-  camQ: ['value', '4k'], sendMode: ['value', 'raw'], tts: ['checked', 'true'], keyTrig: ['checked', 'false'],
+  camQ: ['value', '4k'], sendMode2: ['value', 'fit'], tts: ['checked', 'true'], keyTrig: ['checked', 'false'],
   prompt: ['value', DEFAULT_PROMPT], userText: ['value', DEFAULT_USER]
 };
 for (const [id, [prop, d]] of Object.entries(fields)) {
@@ -272,7 +272,7 @@ function blobToB64(blob) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 }
 function scaledSize(w, h) {
-  if ($('sendMode').value !== 'fit') return [w, h];
+  if ($('sendMode2').value !== 'fit') return [w, h];
   const s = Math.min(1, FIT_EDGE / Math.max(w, h));
   return [Math.round(w * s), Math.round(h * s)];
 }
