@@ -43,6 +43,9 @@ textarea{min-height:260px;font-size:14px}
 .item p{margin:0;font-size:15px}
 .item small{color:var(--sub);font-size:12px;display:block;margin-top:4px}
 .item a{color:var(--acc);font-size:12px}
+.item .acts{display:flex;gap:16px;align-items:center;margin-top:4px}
+.item .del{background:none;border:0;padding:6px 0;color:var(--sub);font-size:12px;text-decoration:underline}
+.hbtns{display:flex;gap:8px;flex-wrap:wrap}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 </style>
 </head>
@@ -149,7 +152,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <section class="panel">
     <div class="row" style="margin:0 0 4px;justify-content:space-between">
       <h2 style="margin:0">履歴（このページを開いている間だけ）</h2>
-      <button class="btn" id="dlLog" type="button">ログをJSONで保存</button>
+      <div class="hbtns">
+        <button class="btn" id="dlLog" type="button">ログをJSONで保存</button>
+        <button class="btn" id="clearHist" type="button">履歴をすべて消す</button>
+      </div>
     </div>
     <div class="hist" id="hist"><p class="note">まだありません。</p></div>
   </section>
@@ -226,6 +232,7 @@ $('resetPrompt').addEventListener('click', () => {
 
 let stream = null, busy = false, speechReady = false, wakeLock = null;
 const history = [];
+let histSeq = 0;
 const setStatus = s => { $('status').textContent = s; };
 
 if (!window.isSecureContext) setStatus('HTTPSで開かないとカメラが使えません');
@@ -456,6 +463,7 @@ async function run(getImage, source) {
       thinking: info.provider === 'Gemini' ? ($('gthink').value || 'default') : ($('cthink').value || 'default'),
       prompt: $('prompt').value, userText: $('userText').value, url: shot.src, blob: img.blob
     };
+    rec.n = ++histSeq;
     history.unshift(rec);
     renderMeta(rec); renderHist();
     setStatus('完了');
@@ -490,11 +498,27 @@ function renderHist() {
     const s = document.createElement('small');
     s.textContent = r.time + ' ・ ' + r.provider + ' ' + r.model + ' ・ ' + r.sent + ' ・ 完了 ' + sec(r.totalMs);
     const a = document.createElement('a'); a.href = r.url; a.textContent = '画像を保存';
-    a.download = 'shot_' + fileStamp(r.time, history.length - i) + (r.blob.type === 'image/png' ? '.png' : '.jpg');
+    a.download = 'shot_' + fileStamp(r.time, r.n) + (r.blob.type === 'image/png' ? '.png' : '.jpg');
     a.addEventListener('click', e => saveImage(e, r.blob, a.download));
-    b.append(p, s, a); d.append(im, b); h.appendChild(d);
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'del'; del.textContent = 'この履歴を消す';
+    del.addEventListener('click', () => removeHist(i));
+    const acts = document.createElement('div'); acts.className = 'acts'; acts.append(a, del);
+    b.append(p, s, acts); d.append(im, b); h.appendChild(d);
   });
+  if (!history.length) h.innerHTML = '<p class="note">まだありません。</p>';
 }
+function freeRec(r) { if (r.url !== shot.src) try { URL.revokeObjectURL(r.url); } catch (e) {} }
+function removeHist(i) {
+  const [r] = history.splice(i, 1);
+  if (r) freeRec(r);
+  renderHist();
+}
+$('clearHist').addEventListener('click', () => {
+  if (!history.length) return;
+  if (!confirm('履歴を' + history.length + '件すべて消します。保存していないログと画像は戻せません。よろしいですか？')) return;
+  history.splice(0).forEach(freeRec);
+  renderHist();
+});
 // iPhone/Android: open the share sheet so the image can go to the Photos app ("画像を保存").
 // Where sharing files is not supported (e.g. a Mac browser), fall back to a normal download.
 function saveImage(e, blob, name) {
