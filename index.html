@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>道路状況説明プロトタイプ</title>
+<link rel="preconnect" href="https://api.anthropic.com" crossorigin>
 <style>
 :root{color-scheme:dark;--bg:#121417;--panel:#1d2126;--line:#2c3239;--ink:#eef1f4;--sub:#9aa4ae;--acc:#ffd23f;--err:#ff7b7b}
 *{box-sizing:border-box;min-width:0}
@@ -47,12 +48,31 @@ textarea{min-height:260px;font-size:14px}
 .item .del{background:none;border:0;padding:6px 0;color:var(--sub);font-size:12px;text-decoration:underline}
 .hbtns{display:flex;gap:8px;flex-wrap:wrap}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#toWalk{text-decoration:none;color:#111;background:var(--acc);border:0;font-weight:700}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* 利用者モード */
+#walkUI{display:none}
+body.walk{padding:0;overflow:hidden}
+body.walk>header,body.walk>main,body.walk>.bar{display:none}
+body.walk #walkUI{display:flex;flex-direction:column;position:fixed;inset:0;background:#000;color:#fff;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);-webkit-user-select:none;user-select:none}
+#walkUI button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.wtop{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;font-size:13px;color:#aaa}
+#wExit{background:#1b1b1b;color:#ccc;border:1px solid #444;border-radius:8px;padding:8px 12px;font-size:14px;flex:none}
+#wTap{flex:1;position:relative;display:block;border:0;padding:0;margin:0 10px;border-radius:18px;overflow:hidden;background:#111;color:#fff;text-align:left;font:inherit}
+#wTap video{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover;opacity:.5}
+#wState{position:absolute;left:0;right:0;top:0;padding:18px;font-size:32px;font-weight:800;color:var(--acc);text-shadow:0 2px 8px #000}
+#wText{position:absolute;left:0;right:0;bottom:0;padding:48px 18px 18px;font-size:27px;line-height:1.6;font-weight:700;background:linear-gradient(#0000,#000e 30%)}
+#wText:empty{display:none}
+#wText.err{color:var(--err)}
+#wAgain{height:16vh;min-height:88px;margin:10px;border:3px solid var(--acc);border-radius:18px;background:#000;color:var(--acc);font-size:28px;font-weight:800}
+body.walk.busy #wTap{box-shadow:inset 0 0 0 8px var(--acc)}
 </style>
 </head>
 <body>
 <header>
   <h1>道路状況説明プロトタイプ</h1>
   <span id="status">カメラ未起動</span>
+  <a class="btn" id="toWalk" href="#walk">利用者モードへ</a>
 </header>
 
 <main>
@@ -138,7 +158,25 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
       </select>
       <p class="note">Claudeでは、長辺 2576px を超える画像はAPI側で自動的に縮小されてからモデルに渡されます（Claude 4.7 以降のモデル）。そのため「合わせる」を選んでもClaudeが見る画像は同じで、通信量だけが減ります。</p>
 
-      <div class="row"><input id="tts" type="checkbox"><label for="tts" style="margin:0">説明を音声で読み上げる</label></div>
+      <div class="row"><input id="tts" type="checkbox"><label for="tts" style="margin:0">説明を音声で読み上げる（開発者画面）</label></div>
+
+      <label for="walkVoice">利用者モードの読み上げ</label>
+      <select id="walkVoice">
+        <option value="app">アプリの音声で読み上げる</option>
+        <option value="vo">VoiceOver（スクリーンリーダー）に読ませる</option>
+      </select>
+      <p class="note">利用者がVoiceOverを使っている場合は「VoiceOver」にすると、二重に読み上げられません。</p>
+
+      <label for="rate">読み上げの速さ（アプリの音声）</label>
+      <select id="rate">
+        <option value="1">標準</option>
+        <option value="1.2">少し速い</option>
+        <option value="1.4">速い</option>
+        <option value="0.85">ゆっくり</option>
+      </select>
+
+      <label for="timeoutS">応答を待つ上限（秒）。超えたら中止してエラーを伝えます</label>
+      <input id="timeoutS" type="number" min="5" max="120" step="5">
       <div class="row"><input id="keyTrig" type="checkbox"><label for="keyTrig" style="margin:0">Space / Enter キーでも撮影する（Bluetoothシャッターの確認用）</label></div>
 
       <label for="prompt">システムプロンプト（GeminiとClaudeで共通）</label>
@@ -166,6 +204,16 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <button id="fileBtn" type="button">画像ファイルで試す</button>
   <input id="file" type="file" accept="image/*" hidden>
 </div></div>
+
+<div id="walkUI">
+  <div class="wtop"><span id="wStatus"></span><button id="wExit" type="button">開発者画面へ</button></div>
+  <button id="wTap" type="button" aria-label="撮影して説明">
+    <span id="wState" aria-hidden="true">タップで説明</span>
+    <span id="wText" aria-hidden="true"></span>
+  </button>
+  <button id="wAgain" type="button">もう一度聞く</button>
+  <div id="wLive" class="sr" aria-live="off"></div>
+</div>
 
 <script>
 {
@@ -212,6 +260,7 @@ const fields = {
   gkey: ['value', ''], gmodel: ['value', 'gemini-3.8-flash'], gthink: ['value', 'LOW'], gmaxTok: ['value', '2048'],
   key: ['value', ''], model: ['value', 'claude-sonnet-5-5'], cthink: ['value', 'low'], maxTok2: ['value', '2048'],
   camQ: ['value', '4k'], sendMode2: ['value', 'fit'], tts: ['checked', 'true'], keyTrig: ['checked', 'false'],
+  walkVoice: ['value', 'app'], rate: ['value', '1'], timeoutS: ['value', '30'],
   prompt: ['value', DEFAULT_PROMPT], userText: ['value', DEFAULT_USER]
 };
 for (const [id, [prop, d]] of Object.entries(fields)) {
@@ -232,8 +281,9 @@ $('resetPrompt').addEventListener('click', () => {
 
 let stream = null, busy = false, speechReady = false, wakeLock = null;
 const history = [];
-let histSeq = 0;
+let histSeq = 0, lastText = '';
 const setStatus = s => { $('status').textContent = s; };
+const isWalk = () => document.body.classList.contains('walk');
 
 if (!window.isSecureContext) setStatus('HTTPSで開かないとカメラが使えません');
 
@@ -269,9 +319,40 @@ function unlockSpeech() {
   if (speechReady || !('speechSynthesis' in window)) return;
   try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); speechReady = true; } catch (e) {}
 }
-function speak(t) {
-  if (!$('tts').checked || !('speechSynthesis' in window)) return;
-  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'ja-JP'; speechSynthesis.speak(u); } catch (e) {}
+// Speech: in 利用者モード the app voice is used unless VoiceOver is chosen; in the developer view the checkbox decides.
+const ttsOn = () => isWalk() ? $('walkVoice').value === 'app' : $('tts').checked;
+function sayQueue(t) {
+  if (!t || !ttsOn() || !('speechSynthesis' in window)) return false;
+  try {
+    const u = new SpeechSynthesisUtterance(t); u.lang = 'ja-JP'; u.rate = Number($('rate').value) || 1;
+    speechSynthesis.speak(u); return true;
+  } catch (e) { return false; }
+}
+function stopSpeech() { if ('speechSynthesis' in window) try { speechSynthesis.cancel(); } catch (e) {} }
+function speak(t) { stopSpeech(); return sayQueue(t); }
+function announce(t) { const l = $('wLive'); l.textContent = ''; setTimeout(() => { l.textContent = t; }, 60); }
+
+// Short beeps so the user knows a tap was taken (Web Audio must be started inside a tap).
+let actx = null;
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+function ensureAudio() {
+  try {
+    if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; actx = new AC(); }
+    if (actx.state === 'suspended') actx.resume();
+  } catch (e) {}
+}
+function beep(freq, ms, times) {
+  if (!actx) return;
+  try {
+    let t = actx.currentTime;
+    for (let i = 0; i < (times || 1); i++) {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+      o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + ms / 1000);
+      t += ms / 1000 + 0.08;
+    }
+  } catch (e) {}
 }
 
 function toBlob(canvas, q) { return new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error('画像の変換に失敗しました')), 'image/jpeg', q)); }
@@ -337,7 +418,7 @@ async function errorText(res) {
   return msg;
 }
 
-async function callClaude(b64, type, onText) {
+async function callClaude(b64, type, onText, signal) {
   const key = $('key').value.trim();
   if (!key) throw new Error('設定でAnthropic APIキーを入力してください');
   if (b64.length > CLAUDE_MAX_B64) throw new Error('画像がClaudeの上限（10MB）を超えました。設定で「2576pxに合わせる」を選んでください。');
@@ -365,7 +446,8 @@ async function callClaude(b64, type, onText) {
       'anthropic-version': '2023-06-01',
       'anthropic-dangerous-direct-browser-access': 'true'
     },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal
   });
   if (!res.ok) {
     const errMsgPeek = await errorText(res);
@@ -382,7 +464,7 @@ async function callClaude(b64, type, onText) {
   return info;
 }
 
-async function callGemini(b64, type, onText) {
+async function callGemini(b64, type, onText, signal) {
   const key = $('gkey').value.trim();
   if (!key) throw new Error('設定でGemini APIキーを入力してください');
   const model = $('gmodel').value.trim();
@@ -399,7 +481,8 @@ async function callGemini(b64, type, onText) {
   const res = await fetch(GEMINI_API + encodeURIComponent(model) + ':streamGenerateContent?alt=sse', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal
   });
   if (!res.ok) {
     const msg = await errorText(res);
@@ -433,11 +516,19 @@ const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 
 async function run(getImage, source) {
   if (busy) return;
   busy = true; go.disabled = true; unlockSpeech();
-  if ('speechSynthesis' in window) try { speechSynthesis.cancel(); } catch (e) {}
+  stopSpeech();
+  document.body.classList.add('busy');
+  const walk = isWalk(), wText = $('wText');
+  if (walk) { wState('確認中…'); wText.className = ''; wText.textContent = ''; }
   const t0 = performance.now(), when = new Date();
   textEl.className = ''; textEl.textContent = '撮影中…'; metaEl.textContent = '';
   setStatus('送信中');
-  let img, b64, tSent, tFirst = null, text = '';
+  const limitS = Number($('timeoutS').value) || 30;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), limitS * 1000);
+  let img, b64, tSent, tFirst = null, tSpeak = null, text = '', spoken = 0;
+  // Speak each finished sentence as soon as it arrives, instead of waiting for the whole answer.
+  const say = t => { if (sayQueue(t) && tSpeak === null) tSpeak = performance.now(); };
   try {
     img = await getImage();
     b64 = await blobToB64(img.blob);
@@ -446,19 +537,27 @@ async function run(getImage, source) {
     textEl.textContent = '説明を待っています…';
     const call = $('provider').value === 'gemini' ? callGemini : callClaude;
     const info = await call(b64, img.type, d => {
-      if (tFirst === null) { tFirst = performance.now(); textEl.textContent = ''; }
+      if (tFirst === null) { tFirst = performance.now(); textEl.textContent = ''; if (walk) wState('説明'); }
       text += d; textEl.textContent = text;
-    });
+      if (walk) wText.textContent = text;
+      const m = text.slice(spoken).match(/^[\s\S]*[。！？!?\n]/);
+      if (m) { say(m[0].trim()); spoken += m[0].length; }
+    }, ac.signal);
     const tEnd = performance.now();
+    say(text.slice(spoken).trim());
     if (!text) {
       const cut = info.stop === 'MAX_TOKENS' || info.stop === 'max_tokens';
       textEl.textContent = cut ? '（考える途中で出力の上限に達しました。最大出力トークンを増やすか、「考える量」を減らしてください）' : '（空の応答でした）';
+      if (walk) { wText.textContent = '説明を取得できませんでした。'; say('説明を取得できませんでした。もう一度タップしてください。'); }
     }
-    speak(text);
+    if (text) lastText = text;
+    if (walk && text && $('walkVoice').value === 'vo') announce(text);
     const rec = {
-      time: when.toLocaleString('ja-JP'), source, provider: info.provider, model: info.model,
+      time: when.toLocaleString('ja-JP'), source, mode: walk ? '利用者モード' : '開発者画面',
+      provider: info.provider, model: info.model,
       sent: img.w + '×' + img.h, captured: img.srcW + '×' + img.srcH, bytes: img.blob.size,
-      prepMs: Math.round(tSent - t0), firstMs: tFirst ? Math.round(tFirst - t0) : null, totalMs: Math.round(tEnd - t0),
+      prepMs: Math.round(tSent - t0), firstMs: tFirst ? Math.round(tFirst - t0) : null,
+      speakMs: tSpeak ? Math.round(tSpeak - t0) : null, totalMs: Math.round(tEnd - t0),
       inTok: info.inTok, outTok: info.outTok, thinkTok: info.thinkTok, stop: info.stop, text,
       thinking: info.provider === 'Gemini' ? ($('gthink').value || 'default') : ($('cthink').value || 'default'),
       prompt: $('prompt').value, userText: $('userText').value, url: shot.src, blob: img.blob
@@ -467,12 +566,23 @@ async function run(getImage, source) {
     history.unshift(rec);
     renderMeta(rec); renderHist();
     setStatus('完了');
+    if (walk) wState('タップで説明');
   } catch (e) {
-    const net = e instanceof TypeError ? '\n（ネットワークに接続できないか、ブラウザが通信を止めました）' : '';
-    showError(e.message + net);
+    const aborted = e && e.name === 'AbortError';
+    const net = !aborted && e instanceof TypeError;
+    showError(aborted ? '応答が' + limitS + '秒以内に返ってこなかったので中止しました。電波の状況を確認してください。'
+      : e.message + (net ? '\n（ネットワークに接続できないか、ブラウザが通信を止めました）' : ''));
     setStatus('エラー');
+    if (walk) {
+      beep(220, 150, 2);
+      const m = aborted || net ? '通信できませんでした。もう一度タップしてください。' : 'エラーが発生しました。もう一度タップしてください。';
+      wText.className = 'err'; wText.textContent = m; wState('エラー');
+      if ($('walkVoice').value === 'vo') announce(m); else speak(m);
+    }
   } finally {
+    clearTimeout(timer);
     busy = false; go.disabled = !stream;
+    document.body.classList.remove('busy');
   }
 }
 
@@ -480,7 +590,8 @@ function renderMeta(r) {
   const parts = [
     r.provider + ' ' + r.model + (r.thinking ? '（考える量 ' + r.thinking + '）' : ''),
     '送信 ' + r.sent + (r.sent !== r.captured ? '（元 ' + r.captured + '）' : '') + ' / ' + kb(r.bytes),
-    '準備 ' + sec(r.prepMs), '最初の文字まで ' + (r.firstMs === null ? '-' : sec(r.firstMs)), '完了まで ' + sec(r.totalMs),
+    '準備 ' + sec(r.prepMs), '最初の文字まで ' + (r.firstMs === null ? '-' : sec(r.firstMs)),
+    '読み上げ開始まで ' + (r.speakMs === null ? '-' : sec(r.speakMs)), '完了まで ' + sec(r.totalMs),
     '入力 ' + (r.inTok ?? '-') + ' / 出力 ' + (r.outTok ?? '-') + (r.thinkTok ? ' / 思考 ' + r.thinkTok : '') + ' トークン'
   ];
   if (r.stop && !['end_turn', 'STOP'].includes(r.stop)) parts.push('停止理由 ' + r.stop);
@@ -555,6 +666,56 @@ document.addEventListener('keydown', e => {
   if (['input', 'textarea', 'select', 'button', 'summary'].includes(tag)) return;
   if (e.key === ' ' || e.key === 'Enter' || e.key === 'AudioVolumeUp') { e.preventDefault(); run(captureFrame, 'camera(key)'); }
 });
+
+// ---- 利用者モード（URLの末尾が #walk のとき） ----
+function wState(s) { $('wState').textContent = s; }
+function walkInfo() {
+  return $('provider').value === 'gemini'
+    ? 'Gemini ' + $('gmodel').value + '・考える量 ' + ($('gthink').value || '初期値')
+    : 'Claude ' + $('model').value.replace('claude-', '') + '・考える量 ' + ($('cthink').value || '初期値');
+}
+function applyMode() {
+  const w = location.hash === '#walk';
+  document.body.classList.toggle('walk', w);
+  const target = w ? $('wTap') : document.querySelector('.cam');
+  if (video.parentNode !== target) target.insertBefore(video, target.firstChild);
+  $('wLive').setAttribute('aria-live', w && $('walkVoice').value === 'vo' ? 'assertive' : 'off');
+  if (w) {
+    $('wStatus').textContent = walkInfo();
+    if (!busy) wState(stream ? 'タップで説明' : 'タップでカメラを起動');
+  }
+}
+async function waitFrame() {
+  for (let i = 0; i < 30 && !video.videoWidth; i++) await new Promise(r => setTimeout(r, 100));
+  await new Promise(r => setTimeout(r, 400)); // let exposure settle
+}
+$('wTap').addEventListener('click', async () => {
+  unlockSpeech(); ensureAudio();
+  if (busy) { beep(220, 120); return; }
+  stopSpeech();
+  if (!stream) {
+    wState('カメラを起動中…');
+    await startCamera();
+    if (!stream) { wState('カメラを起動できません'); beep(220, 150, 2); speak('カメラを起動できませんでした。'); return; }
+    await waitFrame();
+  }
+  beep(880, 90);
+  run(captureFrame, 'camera(walk)');
+});
+$('wAgain').addEventListener('click', () => {
+  unlockSpeech(); ensureAudio();
+  const t = lastText || 'まだ説明がありません。画面の上の大きな部分をタップしてください。';
+  if ($('walkVoice').value === 'vo') announce(t); else speak(t);
+});
+let exitArm = 0;
+$('wExit').addEventListener('click', () => {
+  if (Date.now() - exitArm < 3000) { exitArm = 0; stopSpeech(); location.hash = ''; return; }
+  exitArm = Date.now();
+  $('wExit').textContent = 'もう一度押すと戻ります';
+  setTimeout(() => { $('wExit').textContent = '開発者画面へ'; }, 3000);
+});
+window.addEventListener('hashchange', applyMode);
+applyMode();
 }
 </script>
 </body>
