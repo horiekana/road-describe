@@ -190,7 +190,8 @@ body.walk.busy #wTap{box-shadow:inset 0 0 0 8px var(--acc)}
     <div class="row" style="margin:0 0 4px;justify-content:space-between">
       <h2 style="margin:0">履歴（このページを開いている間だけ）</h2>
       <div class="hbtns">
-        <button class="btn" id="dlLog" type="button">ログをJSONで保存</button>
+        <button class="btn" id="dlLog" type="button">ログと画像をZIPにまとめる</button>
+        <a class="btn" id="zipLink" hidden style="background:var(--acc);color:#111;font-weight:700;text-decoration:none">ZIPを保存</a>
         <button class="btn" id="clearHist" type="button">履歴をすべて消す</button>
       </div>
     </div>
@@ -598,6 +599,7 @@ function renderMeta(r) {
 }
 
 function renderHist() {
+  hideZipLink();
   const h = $('hist'); h.innerHTML = '';
   history.forEach((r, i) => {
     const d = document.createElement('div'); d.className = 'item';
@@ -607,7 +609,7 @@ function renderHist() {
     const s = document.createElement('small');
     s.textContent = r.time + ' ・ ' + r.provider + ' ' + r.model + ' ・ ' + r.sent + ' ・ 完了 ' + sec(r.totalMs);
     const a = document.createElement('a'); a.href = r.url; a.textContent = '画像を保存';
-    a.download = 'shot_' + fileStamp(r.time, r.n) + (r.blob.type === 'image/png' ? '.png' : '.jpg');
+    a.download = imageName(r);
     a.addEventListener('click', e => saveImage(e, r.blob, a.download));
     const del = document.createElement('button'); del.type = 'button'; del.className = 'del'; del.textContent = 'この履歴を消す';
     del.addEventListener('click', () => removeHist(i));
@@ -640,15 +642,83 @@ function saveImage(e, blob, name) {
     setStatus('共有できませんでした：' + (err && err.message));
   });
 }
-function fileStamp(t, n) { return t.replace(/[^0-9]/g, '') + '_' + n; }
+// "2026/12/18 7:37:33" -> "20261218_073733_n"
+function fileStamp(t, n) {
+  const g = (t.match(/\d+/g) || []).map((x, i) => i ? x.padStart(2, '0') : x);
+  return g.slice(0, 3).join('') + '_' + g.slice(3).join('') + '_' + n;
+}
 
-$('dlLog').addEventListener('click', () => {
+// ---- ログと画像をまとめたZIP（圧縮なしのZIPを自前で作る。外部ライブラリ不要） ----
+const CRC_T = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(u8) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  const d = new Date();
+  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let offset = 0, cdSize = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, name.length, true);
+    parts.push(lh.buffer, name, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(12, dosTime, true); ch.setUint16(14, dosDate, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true);
+    ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
+    central.push(ch.buffer, name);
+    offset += 30 + name.length + size; cdSize += 46 + name.length;
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+}
+function imageName(r) { return 'shot_' + fileStamp(r.time, r.n) + (r.blob.type === 'image/png' ? '.png' : '.jpg'); }
+function hideZipLink() {
+  const z = $('zipLink');
+  if (z.href) try { URL.revokeObjectURL(z.href); } catch (e) {}
+  z.hidden = true; z.removeAttribute('href');
+}
+// 1回目のタップでZIPを作り、2回目のタップ（「ZIPを保存」）で保存する。
+// iPhoneのSafariは、タップの直後でないと保存を受け付けないことがあるため2段階にしている。
+$('dlLog').addEventListener('click', async () => {
   if (!history.length) return;
-  const rows = history.map(({ url, blob, ...r }) => r).reverse();
-  const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-  a.download = 'road_log_' + fileStamp(new Date().toLocaleString('ja-JP'), rows.length) + '.json';
-  document.body.appendChild(a); a.click(); a.remove();
+  const btn = $('dlLog');
+  hideZipLink();
+  btn.disabled = true; btn.textContent = 'まとめています…';
+  try {
+    const recs = history.slice().reverse(), rows = [], files = [];
+    for (const r of recs) {
+      const { url, blob, ...row } = r;
+      row.image = 'images/' + imageName(r);
+      rows.push(row);
+      files.push({ name: row.image, data: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    files.unshift({ name: 'log.json', data: new TextEncoder().encode(JSON.stringify(rows, null, 2)) });
+    const zip = makeZip(files);
+    const z = $('zipLink');
+    z.href = URL.createObjectURL(zip);
+    z.download = 'road_log_' + fileStamp(new Date().toLocaleString('ja-JP'), rows.length) + '.zip';
+    z.textContent = 'ZIPを保存（' + rows.length + '件・' + kb(zip.size) + '）';
+    z.hidden = false;
+  } catch (e) {
+    setStatus('ZIPを作れませんでした：' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = 'ログと画像をZIPにまとめる';
+  }
 });
 
 go.addEventListener('click', () => run(captureFrame, 'camera'));
